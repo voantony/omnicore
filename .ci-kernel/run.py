@@ -111,6 +111,8 @@ def main():
     else:
         import resource
         resource.setrlimit(resource.RLIMIT_CORE,(0,0))
+    if subprocess.run(["git","cat-file","-e",TARGET+"^{commit}"],stderr=subprocess.DEVNULL).returncode:
+        cmd(["git","fetch","--depth=1","origin",TARGET])
     cmd(["git","restore","--source",TARGET,"--worktree","--","src/kernel/bitcoinkernel.cpp","src/script/interpreter.h","src/test/kernel/test_kernel.cpp","src/test/kernel/CMakeLists.txt"])
     diff=git("diff",TARGET,"--","src").decode()
     if diff: raise RuntimeError("Source differs from target")
