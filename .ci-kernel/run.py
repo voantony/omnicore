@@ -138,7 +138,8 @@ def main():
     others=[f for f in funcs if f!="btck_chainstate_manager_destroy"]
     focused=read(".ci-kernel/focused.cpp.in").replace("__OTHER_DESTROYS__","\n".join(f"    {f}(nullptr);" for f in others))
     define="CI_FOCUS_ALL" if PR=="master" else "CI_FOCUS_"+PR
-    write("src/test/kernel/test_kernel.cpp",tests+"\n#define "+define+"\n"+focused)
+    prefix = "#include <script/interpreter.h>" + chr(10) if PR in ("master", "37383") else ""
+    write("src/test/kernel/test_kernel.cpp",prefix+tests+"\n#define "+define+"\n"+focused)
     if PR in ("master","37383"):
         p="src/script/interpreter.h"
         s=read(p)
