@@ -102,7 +102,7 @@ def strip_manifest(src):
     print("Removed manifest resources:",found,flush=True)
     return dst
 
-def read(p): return Path(p).read_bytes().decode("utf8")
+def read(p): return Path(p).read_bytes().decode("utf8").replace(chr(13)+chr(10), chr(10))
 def write(p,s): Path(p).write_bytes(s.encode("utf8"))
 
 def main():

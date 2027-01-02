@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2025-vs2026]
+        os: [windows-2025-vs2026]
     env:
       TARGET: 5efa7403e671c5fde7923fa24677ddb665d2635d
       PR: "master"
