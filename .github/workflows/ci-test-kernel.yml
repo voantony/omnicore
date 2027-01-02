@@ -1,0 +1,46 @@
+name: Kernel verification master
+on:
+  push:
+    branches:
+      - ci-test-kernel-master
+
+permissions:
+  contents: read
+
+jobs:
+  test-kernel:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025-vs2026]
+    env:
+      TARGET: 5efa7403e671c5fde7923fa24677ddb665d2635d
+      PR: "master"
+      PYTHONUTF8: "1"
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ninja-build libboost-dev
+      - name: Import Visual Studio environment
+        if: runner.os == 'Windows'
+        run: py -3 .github/ci-windows.py standard github_import_vs_env
+      - name: Build and run kernel tests
+        run: if [ -f /usr/bin/python3 ] && [ "$RUNNER_OS" = Linux ]; then python3 .ci-kernel/run.py; else python .ci-kernel/run.py; fi
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kernel-logs-master-${{ matrix.os }}
+          path: ${{ runner.temp }}/kernel-logs
+          if-no-files-found: warn
