@@ -1,0 +1,175 @@
+
+#include <chrono>
+#include <fstream>
+#include <system_error>
+#include <script/interpreter.h>
+
+#if defined(CI_FOCUS_ALL) || defined(CI_FOCUS_37383)
+static std::vector<unsigned char> ci_tx_bytes(size_t n)
+{
+    auto compact = [](std::vector<unsigned char>& v, size_t x) {
+        if (x < 253) v.push_back(static_cast<unsigned char>(x));
+        else { v.push_back(253); v.push_back(x & 255); v.push_back((x >> 8) & 255); }
+    };
+    std::vector<unsigned char> v{2,0,0,0};
+    compact(v,n);
+    for (size_t i=0;i<n;++i) {
+        v.insert(v.end(),32,static_cast<unsigned char>(1));
+        for (int j=0;j<4;++j) v.push_back(static_cast<unsigned char>((i >> (8*j)) & 255));
+        v.push_back(0);
+        v.insert(v.end(),4,255);
+    }
+    v.push_back(1);
+    v.insert(v.end(),8,0);
+    v.push_back(1);
+    v.push_back(0x51);
+    v.insert(v.end(),4,0);
+    return v;
+}
+
+BOOST_AUTO_TEST_CASE(ci_focused_37383_copy_count)
+{
+    const unsigned char script_bytes[]{0x51};
+    auto* script=btck_script_pubkey_create(script_bytes,sizeof(script_bytes));
+    BOOST_REQUIRE(script);
+    auto* output=btck_transaction_output_create(script,1000);
+    BOOST_REQUIRE(output);
+    bool no_copies=true;
+    for (size_t n : {size_t{10},size_t{100},size_t{500}}) {
+        auto bytes=ci_tx_bytes(n);
+        auto* tx=btck_transaction_create(bytes.data(),bytes.size());
+        BOOST_REQUIRE(tx);
+        std::vector<btck_TransactionOutput*> outputs(n,output);
+        auto* pre=btck_precomputed_transaction_data_create(tx,outputs.data(),n);
+        BOOST_REQUIRE(pre);
+        btck_ScriptVerifyStatus status{};
+        ci_precomputed_copies=0;
+        auto start=std::chrono::steady_clock::now();
+        size_t verified=0;
+        for (size_t i=0;i<n;++i) verified += btck_script_pubkey_verify(script,1000,tx,pre,static_cast<unsigned int>(i),btck_ScriptVerificationFlags_NONE,&status);
+        auto us=std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-start).count();
+        const size_t copies=ci_precomputed_copies;
+        std::cout << "CI_COPY N=" << n << " copies=" << copies << " copied_outputs=" << copies*n << " us=" << us << std::endl;
+        BOOST_CHECK_EQUAL(verified,n);
+        no_copies = no_copies && copies==0;
+
+        ci_precomputed_copies=0;
+        (void)btck_script_pubkey_verify(script,1000,tx,pre,0,btck_ScriptVerificationFlags_TAPROOT,&status);
+        std::cout << "CI_COPY_TAPROOT_FLAG N=" << n << " calls=1 copies=" << ci_precomputed_copies << std::endl;
+        no_copies = no_copies && ci_precomputed_copies==0;
+
+        ci_precomputed_copies=0;
+        BOOST_CHECK_EQUAL(btck_script_pubkey_verify(script,1000,tx,nullptr,0,btck_ScriptVerificationFlags_NONE,&status),1);
+        std::cout << "CI_FALLBACK N=" << n << " copies=" << ci_precomputed_copies << std::endl;
+        btck_precomputed_transaction_data_destroy(pre);
+        btck_transaction_destroy(tx);
+    }
+    btck_transaction_output_destroy(output);
+    btck_script_pubkey_destroy(script);
+    BOOST_CHECK(no_copies);
+}
+#endif
+
+#if defined(CI_FOCUS_ALL) || defined(CI_FOCUS_37384)
+BOOST_AUTO_TEST_CASE(ci_focused_37384_null_destroy)
+{
+    btck_chainstate_manager_destroy(nullptr);
+    BOOST_CHECK(true);
+}
+
+BOOST_AUTO_TEST_CASE(ci_focused_37384_other_null_destroys)
+{
+__OTHER_DESTROYS__
+    BOOST_CHECK(true);
+}
+#endif
+
+#if defined(CI_FOCUS_ALL) || defined(CI_FOCUS_37385)
+#ifdef _WIN32
+extern "C" __declspec(dllimport) unsigned int __stdcall GetACP();
+#endif
+
+struct CIChain {
+    fs::path dir;
+    btck_ChainParameters* params{};
+    btck_ContextOptions* ctx_opts{};
+    btck_Context* ctx{};
+    btck_ChainstateManagerOptions* opts{};
+    btck_ChainstateManager* chainman{};
+
+    CIChain() {
+        dir=fs::path{fs::temp_directory_path()} / fs::u8path("ci_kernel_" + random_string(16));
+        fs::create_directories(dir);
+        auto data=fs::PathToString(dir);
+        auto blocks=fs::PathToString(dir / "blocks");
+        params=btck_chain_parameters_create(btck_ChainType_REGTEST);
+        ctx_opts=btck_context_options_create();
+        btck_context_options_set_chainparams(ctx_opts,params);
+        ctx=btck_context_create(ctx_opts);
+        opts=btck_chainstate_manager_options_create(ctx,data.data(),data.size(),blocks.data(),blocks.size());
+        btck_chainstate_manager_options_update_block_tree_db_in_memory(opts,1);
+        btck_chainstate_manager_options_update_chainstate_db_in_memory(opts,1);
+        chainman=btck_chainstate_manager_create(opts);
+    }
+    ~CIChain() {
+        if (chainman) btck_chainstate_manager_destroy(chainman);
+        btck_chainstate_manager_options_destroy(opts);
+        btck_context_destroy(ctx);
+        btck_context_options_destroy(ctx_opts);
+        btck_chain_parameters_destroy(params);
+        std::error_code ec;
+        std::filesystem::remove_all(dir.std_path(),ec);
+    }
+};
+
+static void ci_import(const std::string& filename)
+{
+    CIChain c;
+    BOOST_REQUIRE(c.chainman);
+    auto path=c.dir / fs::PathFromString(filename);
+    {
+        std::ofstream f(path.std_path(),std::ios::binary);
+        BOOST_REQUIRE(f.good());
+        for (size_t i=0;i<3;++i) {
+            auto b=hex_string_to_byte_vec(REGTEST_BLOCK_DATA[i]);
+            const char magic[]{static_cast<char>(0xfa),static_cast<char>(0xbf),static_cast<char>(0xb5),static_cast<char>(0xda)};
+            f.write(magic,4);
+            for (int j=0;j<4;++j) f.put(static_cast<char>((b.size() >> (8*j)) & 255));
+            f.write(reinterpret_cast<const char*>(b.data()),static_cast<std::streamsize>(b.size()));
+        }
+    }
+    std::string name=fs::PathToString(path);
+    const char* data[]{name.data()};
+    size_t lens[]{name.size()};
+    int result=btck_chainstate_manager_import_blocks(c.chainman,data,lens,1);
+    const auto* best=btck_chainstate_manager_get_best_entry(c.chainman);
+    BOOST_REQUIRE(best);
+    int height=btck_block_tree_entry_get_height(best);
+#ifdef _WIN32
+    std::cout << "CI_IMPORT ACP=" << GetACP();
+#else
+    std::cout << "CI_IMPORT";
+#endif
+    std::cout << " file=" << filename << " result=" << result << " height=" << height << std::endl;
+    BOOST_CHECK_EQUAL(result,0);
+    BOOST_CHECK_EQUAL(height,3);
+}
+
+BOOST_AUTO_TEST_CASE(ci_focused_37385_ascii_import) { ci_import("blocks.dat"); }
+BOOST_AUTO_TEST_CASE(ci_focused_37385_unicode_import) { ci_import("blocks_\344\270\255\346\226\207_\360\237\214\275.dat"); }
+
+BOOST_AUTO_TEST_CASE(ci_focused_37385_null_array_nonzero)
+{
+    CIChain c;
+    BOOST_REQUIRE(c.chainman);
+    int result=btck_chainstate_manager_import_blocks(c.chainman,nullptr,nullptr,1);
+    std::cout << "CI_NULL_ARRAY result=" << result << std::endl;
+    BOOST_CHECK_EQUAL(result,-1);
+}
+BOOST_AUTO_TEST_CASE(ci_focused_37385_null_empty)
+{
+    CIChain c;
+    BOOST_REQUIRE(c.chainman);
+    BOOST_CHECK_EQUAL(btck_chainstate_manager_import_blocks(c.chainman,nullptr,nullptr,0),0);
+}
+#endif
